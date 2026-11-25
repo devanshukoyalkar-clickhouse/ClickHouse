@@ -1,3 +1,6 @@
 100	100000
 finished query: one controller per worker, dropped at the end: 1
 killed query: tasks ended after the kill	1	succeeded	0
+query	more_tasks_than_workers	polled	one_forget_per_worker	cancels
+finished	1	1	1	1
+killed	1	1	1	1

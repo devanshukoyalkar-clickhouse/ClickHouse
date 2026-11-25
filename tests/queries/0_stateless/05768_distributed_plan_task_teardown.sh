@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A distributed query that ends, normally or by a kill, ends its tasks on the workers and drops its query controllers there.
+# A distributed query that ends, normally or by a kill, ends its tasks on the workers and drops its query controllers there,
+# with one request per worker for each of the polls, the cancel and the forget.
 
 CUR_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../shell_config.sh
@@ -43,3 +44,19 @@ $CLICKHOUSE_CLIENT --query "SELECT 'killed query: tasks ended after the kill', c
     FROM system.query_log WHERE event_date >= yesterday() AND query_id != '$KILLED_ID' AND type != 'QueryStart'
         AND event_time_microseconds >= '$KILLED_AT' AND initial_query_id IN (SELECT query_id FROM system.query_log
             WHERE event_date >= yesterday() AND current_database = currentDatabase() AND query_id = '$KILLED_ID')"
+
+# Each worker gets one `forget_tasks` at the end, and a `cancel_tasks` only if it still runs tasks of the query.
+$CLICKHOUSE_CLIENT --query "SELECT replaceOne(query_id, '${CLICKHOUSE_DATABASE}_', '') AS query, tasks > workers AS more_tasks_than_workers,
+        status_requests > 0 AS polled, forget_requests = workers AS one_forget_per_worker,
+        if(query = 'finished', cancel_requests = 0, cancel_requests BETWEEN 1 AND workers) AS cancels
+    FROM
+    (
+        SELECT query_id, ProfileEvents['DistributedPlanRemoteTasks'] AS tasks, ProfileEvents['DistributedPlanHostsUsed'] AS workers,
+            ProfileEvents['DistributedPlanTaskStatusRequests'] AS status_requests,
+            ProfileEvents['DistributedPlanTaskCancelRequests'] AS cancel_requests,
+            ProfileEvents['DistributedPlanTaskForgetRequests'] AS forget_requests
+        FROM system.query_log
+        WHERE event_date >= yesterday() AND current_database = currentDatabase() AND query_id IN ('$FINISHED_ID', '$KILLED_ID')
+            AND type != 'QueryStart'
+    )
+    ORDER BY query FORMAT TSVWithNames"
